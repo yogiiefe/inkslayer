@@ -29,3 +29,11 @@ Combat recognition can accept an identifiable shape while coaching noncanonical 
 Measure novice completion, retries, undo/clear use, recognition false accepts/rejects, recognition latency, combat readability, and delayed recall without prompts. Targets require a representative pilot; no recognition accuracy or educational efficacy is established yet.
 
 Current prototype metrics: 155 world units/s walk speed, 60 Hz simulation, 640 world units of horizontal visibility and a 1280×720 UI viewport. Windows desktop target.
+
+## Campaign art grid
+
+Campaign scenes use a 320×180 frame. The title ink (#19171C) and berry red (#870935) anchor the palette. Amber, jade and blue complete the rectangular tetrad around the red hue (approximately 339°, 39°, 159° and 219°). Light and dark ramps keep silhouettes readable across the four districts. Actors and scenery snap to whole art pixels. Gameplay lettering and handwriting render to the same grid. Mouse samples use the original input coordinates for recognition.
+
+The traveler wears a jade coat and a berry scarf and carries a bamboo writing brush. The one-pixel contour and planted foot line hold across the eight-pose idle, walk and attack clips. Distance traveled drives the walk cycle. An accepted kanji or Kotoba answer triggers the brush stroke, with anticipation before the ink leaves its tip.
+
+Monsters stand at 1.5 times the traveler's resting height on the same pixel grid. They breathe, blink or hover in place. A successful brush stroke leaves an ink trail and a red impact spark. A defeated monster breaks into dust before the victory screen appears.

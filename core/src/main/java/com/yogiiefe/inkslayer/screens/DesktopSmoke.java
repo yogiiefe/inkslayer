@@ -442,8 +442,14 @@ final class DesktopSmoke {
                 battles++;
                 require(g.saveStore.inspect(0).progress().battlesWon() == battles,
                     "every victory must save its checkpoint before Continue");
-                if (battles == 10 || battles == 20 || battles == 30 || battles == 40) capture("stage-" + g.run.stage);
-                key(Input.Keys.ENTER);
+                if (battles == 1) {
+                    capture("first-result");
+                    click(g, RESULT_X + RESULT_W / 2f, RESULT_Y + RESULT_H / 2f);
+                    require(g.run.phase == Phase.WALK && g.run.encounter == 1, "result button must advance the encounter");
+                } else {
+                    if (battles % 10 == 0) capture("stage-" + g.run.stage);
+                    key(Input.Keys.ENTER);
+                }
             }
             case LOST -> throw new IllegalStateException("SMOKE: player defeated");
         }
@@ -504,15 +510,13 @@ final class DesktopSmoke {
         require(viewport.getScreenX() == (width - contentWidth) / 2 && viewport.getScreenY() == (height - contentHeight) / 2,
             "letterbox must be centered in the backbuffer");
 
-        // At the arena's left edge, the floor line is exactly one art pixel high.
+        // Across the boundary, every sampled floor row is pure white.
         int floor = viewport.getScreenY() + GameScreen.CANVAS_TOP / PixelArtViewport.ART_PIXEL * scale;
         var pixels = Pixmap.createFromFrameBuffer(viewport.getScreenX() + scale, floor - scale - 1, 1, scale + 2);
         try {
-            int line = pixels.getPixel(0, 1);
-            require(pixels.getPixel(0, 0) == 0xffffffff && line != 0xffffffff && line != pixels.getPixel(0, scale + 1),
-                "floor line must sit between the canvas and arena");
-            for (int y = 1; y <= scale; y++)
-                require(pixels.getPixel(0, y) == line, "art pixel must span exactly " + scale + " backbuffer rows");
+            for (int y = 0; y <= scale; y++)
+                require(pixels.getPixel(0, y) == 0xffffffff, "floor must stay white through its top row");
+            require(pixels.getPixel(0, scale + 1) != 0xffffffff, "the arena begins directly above the white floor");
         } finally {
             pixels.dispose();
         }

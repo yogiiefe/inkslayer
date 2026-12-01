@@ -38,6 +38,9 @@ public final class GameScreen extends ScreenAdapter {
     enum Mode { TITLE, CHAPTER_SELECT, SLOTS, SETTINGS, KEYBINDS, CINEMATIC, GAME, PAUSE, JOURNAL, PRACTICE }
     enum GlossaryTab { KANJI, HIRAGANA, KATAKANA }
     static final int CANVAS_X = 0, CANVAS_WIDTH = UI_WIDTH, CANVAS_TOP = 65 * ART_PIXEL;
+    static final int RESULT_W = 82 * ART_PIXEL, RESULT_H = 14 * ART_PIXEL;
+    static final int RESULT_X = (UI_WIDTH - RESULT_W) / 2, RESULT_Y = 26 * ART_PIXEL;
+    static final int TILE_W = 19 * ART_PIXEL, TILE_H = 14 * ART_PIXEL, TILE_Y = 20 * ART_PIXEL;
     static final int GUIDE_SIZE = 44 * ART_PIXEL, GUIDE_X = (UI_WIDTH - GUIDE_SIZE) / 2, GUIDE_Y = 14 * ART_PIXEL;
     // Padded clickable area around the artwork in the 320x180 SkipAnim.png sheet.
     static final int SKIP_WIDTH = 132, SKIP_HEIGHT = 44;
@@ -80,7 +83,8 @@ public final class GameScreen extends ScreenAdapter {
     Action selectedBinding = Action.LEFT;
     double bindingChangedAt = -1;
     GlossaryTab glossaryTab = GlossaryTab.KANJI;
-    double effectTime;
+    double castAge = -1;
+    double walkDistance, lastWalkAt = Double.NEGATIVE_INFINITY;
     boolean tutorial;
     double elapsed, playTime, panelStartedAt, titleHoverAt;
     double skipHoverAt = -1;
@@ -100,7 +104,6 @@ public final class GameScreen extends ScreenAdapter {
     private int menuPointer = -1;
     private float sliderGrabOffset;
     private double nextSliderCue;
-    private double correctTime = -1;
     private final List<FillQuiz> bossQuizzes;
 
     private double accumulator;
@@ -139,13 +142,12 @@ public final class GameScreen extends ScreenAdapter {
         double frame = Math.min(delta, 0.1);
         elapsed += frame;
         audio.update((float) frame);
-        effectTime = Math.max(0, effectTime - frame);
         if (mode == Mode.GAME) {
             playTime += frame;
             if (run.phase == Phase.WALK) walk(frame);
-            else if (correctTime >= 0) {
-                correctTime -= frame;
-                if (correctTime <= 0) nextQuiz();
+            else if (castAge >= 0) {
+                castAge += frame;
+                if (castAge >= CombatEffects.answerHold(killingCast())) nextQuiz();
             }
         } else if (mode == Mode.CINEMATIC) {
             playCinematicTyping();
@@ -157,7 +159,7 @@ public final class GameScreen extends ScreenAdapter {
             if (guideAge >= guideDuration) guideGlyph = null;
         }
         ScreenUtils.clear(0, 0, 0, 1);
-        view.render();
+        view.render(frame);
         if (Boolean.getBoolean("inkslayer.smoke")) {
             if (smoke == null) smoke = new DesktopSmoke();
             smoke.frame(this);
@@ -167,9 +169,14 @@ public final class GameScreen extends ScreenAdapter {
     private void walk(double frame) {
         accumulator = Math.min(accumulator + frame, CampaignRun.STEP * 6);
         int move = (bindings.held(Action.RIGHT) ? 1 : 0) - (bindings.held(Action.LEFT) ? 1 : 0);
+        double previousX = run.x;
         while (accumulator >= CampaignRun.STEP) {
             run.tick(move);
             accumulator -= CampaignRun.STEP;
+        }
+        if (run.x != previousX) {
+            walkDistance += Math.abs(run.x - previousX);
+            lastWalkAt = playTime;
         }
         if (run.phase == Phase.LESSON) {
             beginLesson();
@@ -367,10 +374,11 @@ public final class GameScreen extends ScreenAdapter {
 
     private void enterStage() {
         clearDrawing();
-        correctTime = -1;
+        castAge = -1;
         mode = Mode.GAME;
         accumulator = 0;
-        effectTime = 0;
+        walkDistance = 0;
+        lastWalkAt = Double.NEGATIVE_INFINITY;
         audio.music(STAGE_TRACKS[run.stage]);
     }
 
@@ -387,7 +395,8 @@ public final class GameScreen extends ScreenAdapter {
         return run.isBoss() ? bossQuizzes.get(examIndex) : quizzes.get(run.stage * 10 + run.encounter);
     }
 
-    boolean revealed() { return correctTime >= 0 || run.phase == Phase.WON; }
+    boolean revealed() { return castAge >= 0 || run.phase == Phase.WON; }
+    boolean killingCast() { return !tutorial && (!run.isBoss() || examIndex + 1 == bossQuizzes.size()); }
     int bossQuestionNumber() { return examIndex + 1; }
     int bossQuestionCount() { return bossQuizzes.size(); }
 
@@ -397,7 +406,10 @@ public final class GameScreen extends ScreenAdapter {
     }
 
     static int tileX(int index, int count) {
-        return (1280 - (count * 88 - 12)) / 2 + index * 88;
+        int gap = 3 * ART_PIXEL;
+        int rowWidth = count * TILE_W + (count - 1) * gap;
+        int first = (UI_WIDTH - rowWidth) / (2 * ART_PIXEL) * ART_PIXEL;
+        return first + index * (TILE_W + gap);
     }
 
     private void addTile(int index) {
@@ -408,13 +420,12 @@ public final class GameScreen extends ScreenAdapter {
     private void acceptQuiz() {
         record(quiz().kanji(), true, !assisted);
         clearDrawing();
-        correctTime = 0.75;
-        effectTime = 0.3;
+        castAge = 0;
         audio.play(Cue.ACCEPT);
     }
 
     private void nextQuiz() {
-        correctTime = -1;
+        castAge = -1;
         if (tutorial) {
             run.completeQuizEncounter();
             audio.play(Cue.VICTORY);
@@ -894,11 +905,12 @@ public final class GameScreen extends ScreenAdapter {
                 else if (hit(x, y, 0, 0, UI_WIDTH, UI_HEIGHT)) advanceCinematic();
             }
             case GAME -> {
-                if (run.phase == Phase.WON && hit(x, y, 475, 316, 330, 54)) advance();
+                if ((run.phase == Phase.WON || run.phase == Phase.LOST)
+                    && hit(x, y, RESULT_X, RESULT_Y, RESULT_W, RESULT_H)) advance();
                 else if (run.phase == Phase.LESSON && run.isBoss() && !revealed()) {
                     var options = tiles();
                     for (int i = 0; i < options.size(); i++) {
-                        if (hit(x, y, tileX(i, options.size()), 80, 76, 58)) { tileSelection = i; addTile(i); break; }
+                        if (hit(x, y, tileX(i, options.size()), TILE_Y, TILE_W, TILE_H)) { tileSelection = i; addTile(i); break; }
                     }
                 }
             }

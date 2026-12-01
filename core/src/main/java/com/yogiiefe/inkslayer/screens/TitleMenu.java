@@ -64,7 +64,6 @@ final class TitleMenu implements Disposable {
         batch.setShader(null);
         // Crop the transparent margins and place the artwork at its reference bounds.
         drawRegion(batch, logo, 11, 27, 175, 38, 9, 127);
-        drawRegion(batch, layout, 9, 168, 59, 3, 9, 168);
         for (Option option : Option.OPTIONS) {
             float shade = option == hovered ? hoverShade(hoverAge) : 1f;
             batch.setColor(shade, shade, shade, 1f);

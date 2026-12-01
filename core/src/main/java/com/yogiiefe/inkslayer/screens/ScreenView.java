@@ -23,21 +23,32 @@ import static com.yogiiefe.inkslayer.screens.PixelArtViewport.*;
 
 /** Draws the original pixel-art arena and the campaign screens. */
 final class ScreenView implements Disposable {
-    private static final Color INK = Color.valueOf("121212"), PAPER = Color.valueOf("ececec");
+    private static final Color INK = Color.valueOf("19171c"), PAPER = Color.valueOf("fff2db");
     private static final Color BACKDROP = new Color(0.035f, 0.035f, 0.035f, 1);
-    private static final Color MUTED = Color.valueOf("b1b1b1"), ACCENT = Color.valueOf("cccccc");
-    private static final Color PINK = Color.valueOf("909090"), PANEL = Color.valueOf("1b1b1b"), LINE = Color.valueOf("525252");
-    private static final Color[] STAGE = colors("131313", "1d1d1d", "191919", "171717");
+    private static final Color ACCENT = Color.valueOf("80c8ab");
+    private static final Color PINK = Color.valueOf("db819f"), PANEL = Color.valueOf("28212f"), LINE = Color.valueOf("715568");
+    private static final Color PAUSE_SHADE = new Color(0, 0, 0, .75f);
+    private static final Color TUTORIAL_SKY = Color.valueOf("262132");
+    private static final Color[] STAGE = colors("301925", "192f2d", "1f263c", "371c2c");
     // The hint scales a two-pixel atlas stroke to about three art pixels.
     private static final int BRUSH_SIZE = 3 * ART_PIXEL;
 
     private final GameScreen g;
     private final SpriteBatch batch = new SpriteBatch();
     private final FrameBuffer pixelArt = new FrameBuffer(Pixmap.Format.RGBA8888, ART_WIDTH, ART_HEIGHT, false);
+    private final DistrictArt districts = new DistrictArt();
+    private final SceneArt scene = new SceneArt();
     private final ActorArt art = new ActorArt();
     private final Texture pixel;
+    private final CombatEffects combat;
     private final Texture cinematicSkip = new Texture(Gdx.files.internal("SkipAnim.png"));
-    private final BitmapFont small, body, large, quizFont;
+    private enum TypeSize {
+        LABEL(1), HEADING(2);
+        final int pixels;
+        TypeSize(int pixels) { this.pixels = pixels; }
+    }
+
+    private final BitmapFont gameplayFont = new BitmapFont(Gdx.files.internal("fonts/gameplay.fnt"));
     private final BitmapFont cinematicFont;
     private final TitleMenu titleMenu = new TitleMenu();
     private final GlossaryWriting writing = new GlossaryWriting();
@@ -47,12 +58,14 @@ final class ScreenView implements Disposable {
     ScreenView(GameScreen screen) {
         g = screen;
         pixelArt.getColorBufferTexture().setFilter(Texture.TextureFilter.Nearest, Texture.TextureFilter.Nearest);
+        gameplayFont.getRegion().getTexture().setFilter(Texture.TextureFilter.Nearest, Texture.TextureFilter.Nearest);
         cinematicSkip.setFilter(Texture.TextureFilter.Nearest, Texture.TextureFilter.Nearest);
         var pixmap = new Pixmap(1, 1, Pixmap.Format.RGBA8888);
         pixmap.setColor(Color.WHITE);
         pixmap.fill();
         pixel = new Texture(pixmap);
         pixmap.dispose();
+        combat = new CombatEffects(batch, pixel);
         var generator = new FreeTypeFontGenerator(Gdx.files.internal("fonts/DotGothic16-Regular.ttf"));
         try {
             var chars = new StringBuilder(FreeTypeFontGenerator.DEFAULT_CHARS).append("←→×");
@@ -62,10 +75,6 @@ final class ScreenView implements Disposable {
             g.content.katakana.forEach(word -> chars.append(word.text()));
             String characters = chars.toString().codePoints().distinct()
                 .collect(StringBuilder::new, StringBuilder::appendCodePoint, StringBuilder::append).toString();
-            small = font(generator, 16, characters);
-            body = font(generator, 20, characters);
-            large = font(generator, 48, characters);
-            quizFont = font(generator, 32, characters);
             cinematicFont = cinematicFont(generator, characters);
         } finally {
             generator.dispose();
@@ -75,16 +84,6 @@ final class ScreenView implements Disposable {
 
     private static Color[] colors(String... hex) {
         return java.util.Arrays.stream(hex).map(Color::valueOf).toArray(Color[]::new);
-    }
-
-    private BitmapFont font(FreeTypeFontGenerator generator, int size, String chars) {
-        var p = new FreeTypeFontGenerator.FreeTypeFontParameter();
-        p.size = size;
-        p.mono = size >= 32;
-        p.characters = chars;
-        p.minFilter = Texture.TextureFilter.Nearest;
-        p.magFilter = Texture.TextureFilter.Nearest;
-        return generator.generateFont(p);
     }
 
     private BitmapFont cinematicFont(FreeTypeFontGenerator generator, String characters) {
@@ -118,10 +117,13 @@ final class ScreenView implements Disposable {
         return font;
     }
 
-    void render() {
+    void render(double delta) {
+        scene.updateDoor(g.mode == Mode.GAME ? delta : 0, g.tutorial && g.revealed());
         batch.setProjectionMatrix(g.viewport.getCamera().combined);
-        boolean hasArt = g.mode == Mode.TITLE || g.mode == Mode.GAME
-            || (g.mode == Mode.CINEMATIC && g.ending);
+        boolean hasArt = switch (g.mode) {
+            case TITLE, GAME, PAUSE, PRACTICE, CINEMATIC -> true;
+            default -> false;
+        };
         if (hasArt) renderPixelArt();
 
         g.viewport.apply();
@@ -135,13 +137,12 @@ final class ScreenView implements Disposable {
             batch.enableBlending();
         } else {
             box(0, 0, UI_WIDTH, UI_HEIGHT, BACKDROP);
+            scene.stars(batch);
         }
+        if (g.mode == Mode.PAUSE) box(0, 0, UI_WIDTH, UI_HEIGHT, PAUSE_SHADE);
         switch (g.mode) {
-            case TITLE -> {}
             case CHAPTER_SELECT, SLOTS, SETTINGS, KEYBINDS, PAUSE, JOURNAL -> menus.draw();
-            case CINEMATIC -> cinematic();
-            case GAME -> arenaUi();
-            case PRACTICE -> practice();
+            default -> {}
         }
         batch.end();
     }
@@ -150,180 +151,163 @@ final class ScreenView implements Disposable {
         pixelArt.begin();
         if (g.mode == Mode.TITLE) ScreenUtils.clear(0, 0, 0, 1);
         batch.begin();
-        if (g.mode == Mode.TITLE) titleMenu.draw(batch, g.titleSelection, g.titleHover, g.elapsed - g.titleHoverAt, g.elapsed);
-        else if (g.mode == Mode.CINEMATIC) endingArt();
-        else arenaArt();
+        switch (g.mode) {
+            case TITLE -> titleMenu.draw(batch, g.titleSelection, g.titleHover, g.elapsed - g.titleHoverAt, g.elapsed);
+            case GAME -> {
+                arenaArt();
+                arenaUi();
+            }
+            case PAUSE -> arenaArt();
+            case PRACTICE -> practice();
+            case CINEMATIC -> {
+                if (g.ending) endingArt();
+                else {
+                    box(0, 0, UI_WIDTH, UI_HEIGHT, BACKDROP);
+                    scene.stars(batch);
+                }
+                cinematic();
+            }
+            default -> throw new IllegalStateException("No pixel art pass for " + g.mode);
+        }
         batch.end();
         pixelArt.end();
     }
 
     private void arenaArt() {
         var run = g.run;
-        box(0, 0, UI_WIDTH, UI_HEIGHT, STAGE[g.tutorial ? 0 : run.stage]);
+        box(0, 0, UI_WIDTH, UI_HEIGHT, g.tutorial ? TUTORIAL_SKY : STAGE[run.stage]);
+        if (g.mode != Mode.PAUSE) scene.stars(batch);
+        float scroll = walkScroll();
         box(0, 0, UI_WIDTH, CANVAS_TOP, Color.WHITE);
-        box(0, CANVAS_TOP - ART_PIXEL, UI_WIDTH, ART_PIXEL, LINE);
         if (g.tutorial) {
-            tutorialArt();
-            return;
-        }
-        if (run.phase == Phase.WALK) {
-            float scroll = walkScroll();
-            districtProp(districtLeft(scroll));
-            for (int i = 0; i < 24; i++) {
-                float x = i * 64 - scroll % 64;
-                box(x, CANVAS_TOP - 12, 25, ART_PIXEL, LINE);
-            }
-            art.player(batch, (float) run.x * 2 - scroll + 60, CANVAS_TOP, run.facing, walkingPose());
-            drawEnemy(2 * ((float) CampaignRun.ENCOUNTER_X + 145) - scroll);
+            scene.tutorial(batch, scroll, enemyScreenX(), CANVAS_TOP, g.elapsed, g.revealed());
+            drawPlayer();
+            drawCast(enemyScreenX() / ART_PIXEL + 26);
             return;
         }
 
-        art.player(batch, 251, CANVAS_TOP, 1, 0);
-        if (run.phase != Phase.WON) drawEnemy(846);
-        if (g.effectTime > 0) spellEffect();
+        districts.draw(batch, run.stage, scroll, CANVAS_TOP);
+        if (run.phase == Phase.WALK) streetLights(scroll);
+        drawPlayer();
+        float enemyCenter = enemyScreenX() + 32 * ART_PIXEL;
+        if (run.phase != Phase.WON) drawEnemy(enemyCenter);
     }
 
     private void arenaUi() {
-        if (g.tutorial) {
-            tutorialUi();
-            return;
+        switch (g.run.phase) {
+            case WALK -> chapterProgress();
+            case WON, LOST -> outcome();
+            default -> drawArea();
         }
-        var run = g.run;
-        if (run.phase == Phase.WALK) {
-            districtLabel(districtLeft(walkScroll()));
-            center(quizFont, g.content.stages.get(run.stage).name(), 640, 649, PAPER);
-            center(small, "Encounter " + (run.encounter + 1) + " / 10", 640, 598, MUTED);
-            center(small, movementKeys() + " to walk", 640, 565, PAPER);
-            if (!g.saveMessage.isEmpty()) center(small, g.saveMessage, 640, 540, PAPER);
-            return;
-        }
+    }
 
-        if (run.phase == Phase.WON || run.phase == Phase.LOST) outcome();
-        else drawArea();
+    private void chapterProgress() {
+        var run = g.run;
+        var stage = g.content.stages.get(run.stage);
+        int completed = g.tutorial ? 0 : run.encounter + (run.phase == Phase.WON ? 1 : 0);
+        center(TypeSize.HEADING, stage.name() + " " + completed + "/" + stage.encounters().size(),
+            UI_WIDTH / 2f, 160 * ART_PIXEL, PAPER);
     }
 
     private float walkScroll() {
-        return (float) Math.max(0, g.run.x - 215) * 2;
+        // The camera stops at both boundaries; snap once so every foreground prop shares one origin.
+        float worldWidth = (float) CampaignRun.ENCOUNTER_X * 2 + 740;
+        float desired = (float) g.run.x * 2 + 60 - 460;
+        return Math.round(Math.clamp(desired, 0f, worldWidth - UI_WIDTH) / ART_PIXEL) * ART_PIXEL;
     }
 
-    private int districtLeft(float scroll) {
-        return Math.round((655 - scroll * 0.55f) / ART_PIXEL) * ART_PIXEL;
+    private float playerScreenX() {
+        return (float) g.run.x * 2 + 60 - walkScroll();
+    }
+
+    private float enemyScreenX() {
+        return (float) CampaignRun.ENCOUNTER_X * 2 + 370 - walkScroll();
+    }
+
+    private void streetLights(float scroll) {
+        int spacing = 680;
+        int first = Math.max(0, (int) (scroll / spacing));
+        for (int post = first; post <= first + 2; post++) {
+            float x = post * spacing + 332 - scroll;
+            int bob = (int) Math.round(Math.sin(g.elapsed * 2 + post)) * ART_PIXEL;
+            box(x, CANVAS_TOP, 8, 184, INK);
+            box(x - 4, CANVAS_TOP + 180, 52, 8, LINE);
+            box(x + 36, CANVAS_TOP + 150 + bob, 4, 32 - bob, INK);
+            box(x + 24, CANVAS_TOP + 130 + bob, 28, 32, INK);
+            box(x + 28, CANVAS_TOP + 134 + bob, 20, 24, PAPER);
+            box(x + 36, CANVAS_TOP + 134 + bob, 4, 24, PINK);
+            box(x + 36, CANVAS_TOP + 118 + bob, 4, 12, ACCENT);
+        }
     }
 
     private String movementKeys() {
-        return g.bindings.label(Action.LEFT) + "   /   " + g.bindings.label(Action.RIGHT);
+        return g.bindings.label(Action.LEFT) + " / " + g.bindings.label(Action.RIGHT);
     }
 
-    private void districtProp(int left) {
-        box(left, 260, 10, 144, LINE);
-        box(left - 52, 355, 230, 84, LINE);
-        box(left - 48, 359, 222, 76, PANEL);
-    }
-
-    private void districtLabel(int left) {
-        String label = switch (g.run.stage) {
-            case 0 -> "INSPECTION OPEN";
-            case 1 -> "RESIDENCE SEALED";
-            case 2 -> "SHELTER THIS WAY >";
-            default -> "RATION QUEUE";
-        };
-        center(small, label, left + 62, 410, PAPER);
-    }
-
-    private void tutorialArt() {
-        door(86, false);
-        door(478, true);
-        float centerX = (float) g.run.x * 1.25f + 200;
-        art.player(batch, centerX, CANVAS_TOP, g.run.facing, g.run.phase == Phase.WALK ? walkingPose() : 0);
-        box(1045, 260, 112, 218, LINE);
-        box(1056, 260, 90, 206, PANEL);
-        for (int i = 0; i < 5; i++) box(1058, 276 + 38 * i, 86, 4, MUTED);
-        if (g.revealed()) box(1063, 261, 76, 116, INK);
-    }
-
-    private void tutorialUi() {
-        if (g.run.phase == Phase.WALK) {
-            center(quizFont, "The Unchecked Door", 640, 626, PAPER);
-            center(small, "Your door is still unchecked. Walk right to the water gate.", 640, 578, PAPER);
-            center(small, g.bindings.label(Action.RIGHT), 640, 551, PAPER);
-        } else if (g.run.phase == Phase.WON) {
-            panel(380, 278, 520, 238);
-            center(large, "Gate open", 640, 470, PAPER);
-            center(body, "Your ink moved the water. The road is clear.", 640, 412, PAPER);
-            button("Continue to Stage 1", 475, 316, 330, 54, true);
-            if (!g.saveMessage.isEmpty()) center(small, g.saveMessage, 640, 303, PAPER);
-        } else {
-            drawArea();
-            center(small, "The note by the gate reads 水 (みず) / water.", 640, 541, PAPER);
+    private void drawPlayer() {
+        TravelerClip clip = TravelerClip.IDLE;
+        double position = g.playTime;
+        if (g.castAge >= 0 && g.castAge < TravelerClip.ATTACK.duration) {
+            clip = TravelerClip.ATTACK;
+            position = g.castAge;
+        } else if (g.run.phase == Phase.WALK && g.playTime - g.lastWalkAt < .05) {
+            clip = TravelerClip.WALK;
+            position = g.walkDistance;
         }
+        art.player(batch, playerScreenX(), CANVAS_TOP, g.run.facing, clip, position);
     }
 
-    private void door(int x, boolean checked) {
-        box(x, 260, 134, 216, LINE);
-        box(x + 8, 260, 118, 208, PANEL);
-        box(x + 38, 388, 56, 64, MUTED);
-        box(x + 45, 397, 42, 45, INK);
-        if (checked) {
-            box(x + 53, 411, 26, 18, PAPER);
-            box(x + 58, 416, 16, 8, LINE);
-        }
-        box(x + 104, 329, 8, 8, MUTED);
-    }
-
-    private double lastWalkX = 110, walkDistance, lastWalkAt = -1;
-
-    private int walkingPose() {
-        if (g.run.x != lastWalkX) {
-            walkDistance += Math.abs(g.run.x - lastWalkX);
-            lastWalkX = g.run.x;
-            lastWalkAt = g.elapsed;
-        }
-        return g.elapsed - lastWalkAt < 0.09 ? 1 + ((int) (walkDistance / 17) % 2) : 0;
-    }
-
-    private void drawEnemy(float x) {
+    private void drawEnemy(float center) {
         var run = g.run;
-        boolean floats = run.stage == 2;
-        int lift = floats ? 4 * (int) Math.round(1 + Math.sin(g.elapsed * 3)) : 0;
-        if (floats) box(Math.round(x) + 52, CANVAS_TOP, 132, 4, LINE);
-        art.enemy(batch, x, CANVAS_TOP - 4, run.stage, run.encounter, lift);
+        var monster = art.monster(run.stage, run.encounter);
+        float hit = CombatEffects.hit(g.castAge);
+        float dissolve = g.killingCast() ? CombatEffects.dissolve(g.castAge) : 0;
+        art.enemy(batch, center, CANVAS_TOP, run.stage, run.encounter, g.playTime, hit, dissolve);
+        float target = snap(center) / ART_PIXEL + monster.impactX();
+        drawCast(target);
+        combat.hitSparks(g.castAge, target, CANVAS_TOP / ART_PIXEL + ActorArt.IMPACT_Y);
+        if (g.killingCast()) {
+            combat.dust(CombatEffects.dustAge(g.castAge), snap(center) / ART_PIXEL, CANVAS_TOP / ART_PIXEL,
+                monster.ashes());
+        }
     }
 
-    private void spellEffect() {
-        float travel = (float) (1 - g.effectTime / 0.3);
-        for (int i = 0; i < 6; i++) {
-            float x = 288 + travel * 640 - i * 15;
-            float y = 350 + 36 * (float) Math.sin(travel * Math.PI) + (i % 3 - 1) * 10;
-            box(x, y, 22 - i * 2, 10, PAPER);
-        }
+    private void drawCast(float targetX) {
+        int floor = CANVAS_TOP / ART_PIXEL;
+        combat.cast(g.castAge, snap(playerScreenX()) / ART_PIXEL + 40 * g.run.facing,
+            floor + 33, targetX, floor + ActorArt.IMPACT_Y);
     }
 
     private void drawArea() {
         boolean practice = g.mode == Mode.PRACTICE;
         if (!practice) {
             var quiz = g.quiz();
-            box(590, 573, 614, 119, LINE);
-            box(594, 577, 606, 111, PANEL);
-            box(973, 561, 32, 12, LINE);
-            box(981, 550, 24, 11, LINE);
-            box(989, 543, 16, 7, LINE);
+            int left = (g.tutorial ? 94 : 6) * ART_PIXEL;
+            int width = (g.tutorial ? 206 : 198) * ART_PIXEL;
+            int inset = (g.tutorial ? 6 : 3) * ART_PIXEL;
+            box(left, 136 * ART_PIXEL, width, 36 * ART_PIXEL, PAPER);
             String speaker = g.tutorial ? "Note at the water gate" : g.run.enemy().name();
-            text(small, speaker + (g.run.isBoss() ? "  " + g.bossQuestionNumber() + "/" + g.bossQuestionCount() : ""),
-                616, 678, MUTED);
-            write(body, quiz.english(), 616, 650, 562, Align.left, PAPER);
+            text(TypeSize.LABEL, speaker + (g.run.isBoss() ? "  " + g.bossQuestionNumber() + "/" + g.bossQuestionCount() : ""),
+                left + inset, 680, LINE);
+            write(TypeSize.LABEL, quiz.english(), left + inset, 648, width - 2 * inset, Align.left, INK);
             String sentence = g.revealed() ? quiz.completed()
                 : g.run.isBoss() ? quiz.japanese() + "  (" + quiz.kanji() + ")" : quiz.japanese();
-            write(quizFont, sentence, 616, 623, 562, Align.left, PAPER);
+            write(TypeSize.LABEL, sentence, left + inset, 600, width - 2 * inset, Align.left, INK);
+            if (g.tutorial) center(TypeSize.LABEL, "Water / 水 (みず)", UI_WIDTH / 2f, 128 * ART_PIXEL, PAPER);
         }
 
         if (!practice && g.run.isBoss()) {
-            panel(472, 156, 336, 76);
-            center(large, g.kanaInput.isEmpty() ? "[     ]" : g.kanaInput, 640, 218, PAPER);
+            box(118 * ART_PIXEL, 39 * ART_PIXEL, 84 * ART_PIXEL, 23 * ART_PIXEL, INK);
+            center(TypeSize.HEADING, g.kanaInput.isEmpty() ? "[     ]" : g.kanaInput, UI_WIDTH / 2f, 52 * ART_PIXEL, PAPER);
             var tiles = g.tiles();
             for (int i = 0; i < tiles.size(); i++)
-                button(tiles.get(i), tileX(i, tiles.size()), 80, 76, 58, i == g.tileSelection, quizFont);
-            center(small, g.feedback.isEmpty() ? "Click tiles or use " + movementKeys() + " + Space   /   "
-                + g.bindings.label(Action.SUBMIT) + " submit   /   Backspace undo" : g.feedback, 640, 44, INK);
+                button(tiles.get(i), tileX(i, tiles.size()), TILE_Y, TILE_W, TILE_H, i == g.tileSelection);
+            if (g.feedback.isEmpty()) {
+                center(TypeSize.LABEL, movementKeys() + " + Space to select", 640, 66, INK);
+                center(TypeSize.LABEL, g.bindings.label(Action.SUBMIT) + " to submit / Backspace to undo", 640, 36, INK);
+            } else {
+                write(TypeSize.LABEL, g.feedback, 32, 55, UI_WIDTH - 64, Align.center, INK);
+            }
         } else {
             if (g.guideGlyph != null) {
                 writing.drawGuide(batch, g.guideGlyph, g.guideAge, GUIDE_X / ART_PIXEL,
@@ -331,10 +315,11 @@ final class ScreenView implements Disposable {
             }
             for (var path : g.drawing.snapshot()) brush(path);
             brush(g.drawing.active());
-            String prompt = g.revealed() && !practice ? "Correct!" : g.feedback;
-            if (!prompt.isEmpty()) {
-                box(260, 272, 760, 38, INK);
-                center(small, prompt, 640, 298, PAPER);
+            if (!practice && g.revealed()) {
+                center(TypeSize.LABEL, "Correct!", UI_WIDTH / 2f, CANVAS_TOP / 2f, INK);
+            } else if (!g.feedback.isEmpty()) {
+                box(65 * ART_PIXEL, 68 * ART_PIXEL, 190 * ART_PIXEL, 10 * ART_PIXEL, INK);
+                center(TypeSize.LABEL, g.feedback, 640, 298, PAPER);
             }
         }
     }
@@ -370,34 +355,28 @@ final class ScreenView implements Disposable {
     }
 
     private void outcome() {
+        chapterProgress();
         boolean won = g.run.phase == Phase.WON;
-        panel(380, 278, 520, 238);
-        center(large, won ? "Victory" : "Defeat", 640, 470, won ? ACCENT : PINK);
-        String result = won ? g.run.enemy().name() + " defeated" : "Retry from this encounter's checkpoint";
-        if (won && g.run.stage == 0 && g.run.encounter == 0)
-            result = "Under the mask is a face from Kotoba's list of victims.";
-        write(body, result, 406, 412, 468, Align.center, PAPER);
-        button(won ? "Continue" : "Retry", 475, 316, 330, 54, true);
-        if (!g.saveMessage.isEmpty()) center(small, g.saveMessage, 640, 303, PINK);
+        button(won ? "Continue" : "Retry", RESULT_X, RESULT_Y, RESULT_W, RESULT_H, true);
+        if (!g.saveMessage.isEmpty()) center(TypeSize.LABEL, g.saveMessage, UI_WIDTH / 2f, 19 * ART_PIXEL, INK);
     }
 
     private void practice() {
-        box(0, 0, 1280, 720, STAGE[g.run.stage]);
-        center(large, g.practiceGlyph, 640, 590, ACCENT);
+        box(0, 0, UI_WIDTH, UI_HEIGHT, STAGE[g.run.stage]);
+        scene.stars(batch);
+        center(TypeSize.HEADING, g.practiceGlyph, 640, 590, ACCENT);
         if (g.glossaryTab == GameScreen.GlossaryTab.KANJI) {
             var quiz = g.quizzes.get(g.journalPage);
-            center(body, quiz.reading() + "  /  " + quiz.english(), 640, 486, PAPER);
+            center(TypeSize.LABEL, quiz.reading() + "  /  " + quiz.english(), 640, 486, PAPER);
         } else {
-            center(body, g.glossaryRomaji(), 640, 486, PAPER);
+            center(TypeSize.LABEL, g.glossaryRomaji(), 640, 486, PAPER);
         }
-        box(0, 0, 1280, CANVAS_TOP, Color.WHITE);
+        box(0, 0, UI_WIDTH, CANVAS_TOP, Color.WHITE);
         drawArea();
     }
 
     private void cinematic() {
-        if (!g.ending) {
-            box(0, 0, UI_WIDTH, UI_HEIGHT, Color.BLACK);
-        } else {
+        if (g.ending) {
             box(0, 0, UI_WIDTH, 220, INK);
         }
         String text = g.cinematicText();
@@ -424,11 +403,12 @@ final class ScreenView implements Disposable {
         int frame = arrowOffset == 2 ? 1 : 0;
         TitleMenu.drawRegion(batch, cinematicSkip, 287 + 2 * frame, 4 + 10 * frame, 7, 7,
             287 + arrowOffset, 4);
-        if (!g.saveMessage.isEmpty()) center(small, g.saveMessage, 640, 34, PINK);
+        if (!g.saveMessage.isEmpty()) center(TypeSize.LABEL, g.saveMessage, 640, 34, PINK);
     }
 
     private void endingArt() {
         box(0, 0, UI_WIDTH, UI_HEIGHT, STAGE[3]);
+        scene.stars(batch);
         box(0, 220, UI_WIDTH, ART_PIXEL, LINE);
         float drift = (float) Math.min(90, (g.elapsed - g.panelStartedAt) * 10);
         for (int i = 0; i < 7; i++) {
@@ -437,61 +417,52 @@ final class ScreenView implements Disposable {
             box(x, 221, 164, height, PANEL);
             box(x + 18, 221 + height - 24, 128, 6, LINE);
         }
-        art.player(batch, 284 + 32 * g.panel + drift, 221, 1, 0);
+        boolean moving = drift < 90;
+        art.player(batch, 284 + 32 * g.panel + drift, 221, 1,
+            moving ? TravelerClip.WALK : TravelerClip.IDLE, moving ? drift / 2 : g.elapsed);
         if (g.panel >= 2 && g.panel < 4) {
-            box(837, 221, 175, 242, LINE);
-            box(860, 452, 134, 43, LINE);
-            box(832, 491, 188, 16, PINK);
-            box(873, 474, 90, 6, PAPER);
+            art.enemy(batch, 952, 221, 3, 9, g.elapsed, 0, 0);
         }
     }
 
-    private void panel(float x, float y, float w, float h) {
-        box(x, y, w, h, LINE);
-        box(x + 2, y + 2, w - 4, h - 4, INK);
-    }
-
     private void button(String label, float x, float y, float w, float h, boolean primary) {
-        button(label, x, y, w, h, primary, body);
-    }
 
-    private void button(String label, float x, float y, float w, float h, boolean primary, BitmapFont font) {
         boolean hover = hit(g.mouseX, g.mouseY, x, y, w, h);
         box(x, y, w, h, primary ? ACCENT : hover ? LINE : PANEL);
-        box(x, y, w, 1, LINE);
-        write(font, label, x + 8, y + h / 2 + font.getCapHeight() / 2, w - 16, Align.center, primary ? INK : PAPER);
+        write(TypeSize.LABEL, label, x + 8, y + h / 2 + 3 * ART_PIXEL, w - 16, Align.center, primary ? INK : PAPER);
     }
 
     private void box(float x, float y, float w, float h, Color color) {
         batch.setColor(color);
-        batch.draw(pixel, x, y, w, h);
+        int left = snap(x), bottom = snap(y);
+        batch.draw(pixel, left, bottom, snap(x + w) - left, snap(y + h) - bottom);
     }
 
-    private void write(BitmapFont font, String value, float x, float y, float w, int align, Color color) {
-        font.setColor(color);
-        font.draw(batch, value, x, y, w, align, w > 0);
+    private void write(TypeSize size, String value, float x, float y, float w, int align, Color color) {
+        gameplayFont.getData().setScale(size.pixels * ART_PIXEL);
+        gameplayFont.setColor(color);
+        gameplayFont.draw(batch, value, snap(x), snap(y), w, align, w > 0);
     }
 
-    private void text(BitmapFont font, String value, float x, float y, Color color) {
-        write(font, value, x, y, 0, Align.left, color);
+    private void text(TypeSize size, String value, float x, float y, Color color) {
+        write(size, value, x, y, 0, Align.left, color);
     }
 
-    private void center(BitmapFont font, String value, float x, float y, Color color) {
-        layout.setText(font, value);
-        text(font, value, Math.round(x - layout.width / 2), y, color);
+    private void center(TypeSize size, String value, float x, float y, Color color) {
+        gameplayFont.getData().setScale(size.pixels * ART_PIXEL);
+        layout.setText(gameplayFont, value);
+        text(size, value, x - layout.width / 2, y, color);
     }
 
-    private void right(BitmapFont font, String value, float x, float y, Color color) {
-        write(font, value, x - 260, y, 260, Align.right, color);
+    private static int snap(float value) {
+        return Math.round(value / ART_PIXEL) * ART_PIXEL;
     }
 
     @Override public void dispose() {
-
-        large.dispose();
-        quizFont.dispose();
-        body.dispose();
-        small.dispose();
+        gameplayFont.dispose();
         cinematicFont.dispose();
+        scene.dispose();
+        districts.dispose();
         art.dispose();
         titleMenu.dispose();
         menus.dispose();

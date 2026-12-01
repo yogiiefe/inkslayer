@@ -68,7 +68,7 @@ class CampaignTest {
     private CampaignRun encounter(int stage, int position) {
         var run = new CampaignRun(content);
         run.restore(stage, position);
-        for (int i = 0; i < 200 && run.phase == Phase.WALK; i++) run.tick(1);
+        for (int i = 0; i < 600 && run.phase == Phase.WALK; i++) run.tick(1);
         assertEquals(Phase.LESSON, run.phase);
         return run;
     }

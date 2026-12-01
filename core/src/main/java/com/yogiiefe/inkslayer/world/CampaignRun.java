@@ -7,7 +7,7 @@ public final class CampaignRun {
     public enum Phase { WALK, LESSON, ATTACK, DEFEND, WON, LOST }
 
     public static final double STEP = 1.0 / 60;
-    public static final double ENCOUNTER_X = 530;
+    public static final double ENCOUNTER_X = 1450;
     public static final int MAX_HP = 30;
     public final CampaignContent content;
     public int stage, encounter, round, hp, monsterHp;
