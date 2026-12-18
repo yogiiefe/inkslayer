@@ -13,6 +13,7 @@ import com.badlogic.gdx.utils.Align;
 import com.badlogic.gdx.utils.Disposable;
 import com.badlogic.gdx.utils.ScreenUtils;
 import com.yogiiefe.inkslayer.recognition.InkPoint;
+import com.yogiiefe.inkslayer.screens.GameScreen.Mode;
 import com.yogiiefe.inkslayer.screens.KeyBindings.Action;
 import com.yogiiefe.inkslayer.world.CampaignRun;
 import com.yogiiefe.inkslayer.world.CampaignRun.Phase;
@@ -52,6 +53,7 @@ final class ScreenView implements Disposable {
     private final BitmapFont cinematicFont;
     private final TitleMenu titleMenu = new TitleMenu();
     private final GlossaryWriting writing = new GlossaryWriting();
+    private final StrokeGuideCursor guideCursor = new StrokeGuideCursor();
     private final MenuView menus;
     private final GlyphLayout layout = new GlyphLayout();
 
@@ -312,9 +314,16 @@ final class ScreenView implements Disposable {
             if (g.guideGlyph != null) {
                 writing.drawGuide(batch, g.guideGlyph, g.guideAge, GUIDE_X / ART_PIXEL,
                     (UI_HEIGHT - GUIDE_Y - GUIDE_SIZE) / ART_PIXEL, GUIDE_SIZE / ART_PIXEL);
+                guideCursor.draw(batch, pixel, g.guideStrokes(), g.guideAge);
             }
             for (var path : g.drawing.snapshot()) brush(path);
             brush(g.drawing.active());
+           if (g.canDraw()) {
+                button("ULANGI", REPLAY_X, REPLAY_Y, REPLAY_W, REPLAY_H, false);
+                if (g.canPlayPronunciation()) {
+                    button("SUARA", REPLAY_X, AUDIO_Y, REPLAY_W, REPLAY_H, false);
+                }
+            }
             if (!practice && g.revealed()) {
                 center(TypeSize.LABEL, "Correct!", UI_WIDTH / 2f, CANVAS_TOP / 2f, INK);
             } else if (!g.feedback.isEmpty()) {
