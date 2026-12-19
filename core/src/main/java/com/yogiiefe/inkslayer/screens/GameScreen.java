@@ -7,6 +7,7 @@ import com.badlogic.gdx.ScreenAdapter;
 import com.badlogic.gdx.math.Vector2;
 import com.badlogic.gdx.utils.ScreenUtils;
 import com.yogiiefe.inkslayer.audio.GameAudio;
+import com.yogiiefe.inkslayer.audio.PronunciationAudio;
 import com.yogiiefe.inkslayer.audio.GameAudio.Channel;
 import com.yogiiefe.inkslayer.audio.GameAudio.Cue;
 import com.yogiiefe.inkslayer.audio.GameAudio.Track;
@@ -42,6 +43,10 @@ public final class GameScreen extends ScreenAdapter {
     static final int RESULT_X = (UI_WIDTH - RESULT_W) / 2, RESULT_Y = 26 * ART_PIXEL;
     static final int TILE_W = 19 * ART_PIXEL, TILE_H = 14 * ART_PIXEL, TILE_Y = 20 * ART_PIXEL;
     static final int GUIDE_SIZE = 44 * ART_PIXEL, GUIDE_X = (UI_WIDTH - GUIDE_SIZE) / 2, GUIDE_Y = 14 * ART_PIXEL;
+    static final int REPLAY_W = 50 * ART_PIXEL, REPLAY_H = 11 * ART_PIXEL;
+    static final int REPLAY_X = UI_WIDTH - REPLAY_W - 6 * ART_PIXEL;
+    static final int REPLAY_Y = CANVAS_TOP - REPLAY_H - 5 * ART_PIXEL;
+    static final int AUDIO_Y = REPLAY_Y - REPLAY_H - 3 * ART_PIXEL;
     // Padded clickable area around the artwork in the 320x180 SkipAnim.png sheet.
     static final int SKIP_WIDTH = 132, SKIP_HEIGHT = 44;
     static final int SKIP_X = UI_WIDTH - SKIP_WIDTH - 8, SKIP_Y = UI_HEIGHT - SKIP_HEIGHT - 8;
@@ -56,6 +61,7 @@ public final class GameScreen extends ScreenAdapter {
     final Drawing drawing = new Drawing();
     final PixelArtViewport viewport = new PixelArtViewport();
     final GameAudio audio = new GameAudio();
+    final PronunciationAudio pronunciation = new PronunciationAudio();
     final KeyBindings bindings = new KeyBindings();
     final Map<String, Learning> learning = new HashMap<>();
     final SaveStore saveStore = new SaveStore(SaveStore.defaultDirectory());
@@ -388,7 +394,10 @@ public final class GameScreen extends ScreenAdapter {
         kanaInput = "";
         clearDrawing();
         if (run.isBoss()) audio.music(Track.BOSS);
-        else showGuide();
+        else {
+            showGuide();
+            playPronunciation();
+        }
     }
 
     FillQuiz quiz() {
@@ -421,7 +430,7 @@ public final class GameScreen extends ScreenAdapter {
         record(quiz().kanji(), true, !assisted);
         clearDrawing();
         castAge = 0;
-        audio.play(Cue.ACCEPT);
+        audio.play(Cue.KLING);
     }
 
     private void nextQuiz() {
@@ -454,6 +463,34 @@ public final class GameScreen extends ScreenAdapter {
         return mode == Mode.PRACTICE || run.phase == Phase.LESSON && !revealed() && !run.isBoss();
     }
 
+    boolean hitReplayGuide(float x, float y) {
+    return canDraw() && hit(x, y, REPLAY_X, REPLAY_Y, REPLAY_W, REPLAY_H);
+}
+
+    private void replayGuide() {
+        audio.play(Cue.UI);
+        showGuide();
+    }
+
+    String currentPronunciationGlyph() {
+    if (!canDraw()) return null;
+    if (mode == Mode.PRACTICE) return glossaryTab == GlossaryTab.KANJI ? practiceGlyph : null;
+    return quiz().kanji();
+}
+
+boolean canPlayPronunciation() {
+    return pronunciation.hasClip(currentPronunciationGlyph());
+}
+
+boolean hitPronunciation(float x, float y) {
+    return canPlayPronunciation() && hit(x, y, REPLAY_X, AUDIO_Y, REPLAY_W, REPLAY_H);
+}
+
+void playPronunciation() {
+    String glyph = currentPronunciationGlyph();
+    if (glyph != null) pronunciation.play(glyph, audio);
+}
+
     private void showGuide() {
         guideGlyph = mode == Mode.PRACTICE ? practiceGlyph : quiz().kanji();
         guideAge = 0;
@@ -477,7 +514,7 @@ public final class GameScreen extends ScreenAdapter {
             }
             var result = kanaPractice.recognize(strokes, strict);
             feedback = result.accepted() ? "Correct!" : result.message();
-            audio.play(result.accepted() ? Cue.ACCEPT : Cue.RETRY);
+            audio.play(result.accepted() ? Cue.KLING : Cue.RETRY);
             return;
         }
         String target = practice ? practiceGlyph : quiz().kanji();
@@ -489,7 +526,7 @@ public final class GameScreen extends ScreenAdapter {
             feedback = match.id() == null ? match.result().message()
                 : correct ? "Correct!" : "Read the English clue and try again.";
             record(target, correct, !assisted);
-            audio.play(correct ? Cue.ACCEPT : Cue.RETRY);
+            audio.play(correct ? Cue.KLING : Cue.RETRY);
         }
     }
 
@@ -572,6 +609,7 @@ public final class GameScreen extends ScreenAdapter {
         clearMenuPointer();
         if (mode == Mode.GAME) showMenu(Mode.PAUSE);
         audio.pause();
+        pronunciation.stop();
     }
 
     @Override public void resume() {
@@ -579,7 +617,7 @@ public final class GameScreen extends ScreenAdapter {
         if (mode == Mode.CINEMATIC && hussPanel) audio.play(Cue.HUSS);
     }
     @Override public void hide() { Gdx.input.setInputProcessor(null); }
-    @Override public void dispose() { audio.dispose(); view.dispose(); }
+    @Override public void dispose() { pronunciation.dispose(); audio.dispose(); view.dispose(); }
 
     static boolean hit(float x, float y, float left, float bottom, float width, float height) {
         return x >= left && x <= left + width && y >= bottom && y <= bottom + height;
@@ -1105,6 +1143,10 @@ public final class GameScreen extends ScreenAdapter {
                     if (mode == Mode.JOURNAL) startGlossaryPress(menuPress);
                     dragMenuControl(p.x, p.y, true);
                 }
+           } else if (hitReplayGuide(p.x, p.y)) {
+                 replayGuide();
+            } else if (hitPronunciation(p.x, p.y)) {
+                playPronunciation();
             } else if (!beginInk(p.x, p.y, index) && pointer == -1) click(p.x, p.y);
             return true;
         }

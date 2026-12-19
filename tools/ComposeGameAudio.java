@@ -87,6 +87,7 @@ class ComposeGameAudio {
         cue(sfx, "victory", .72, new int[]{60, 64, 67, 72, 76, 79}, .08);
         skipChime(sfx);
         typewriterClick(sfx);
+        klingBell(sfx);
     }
 
     private static void menuTheme(Path directory) throws IOException {
@@ -171,6 +172,29 @@ class ComposeGameAudio {
         tone(samples, .004, .012, 91, .035, .001, .009);
         write(directory.resolve("typewriter.wav"), samples);
     }
+
+private static void klingBell(Path directory) throws IOException {
+    double duration = 0.45;
+    double[] samples = new double[(int) Math.round(duration * RATE)];
+    bellNote(samples, 0.0, 0.32, 1567.98, 0.28, 12.0);
+    bellNote(samples, 0.055, 0.39, 2093.00, 0.34, 9.0);
+    write(directory.resolve("kling.wav"), samples);
+}
+
+private static void bellNote(double[] samples, double start, double duration,
+                             double freq, double gain, double decay) {
+    int offset = (int) Math.round(start * RATE);
+    int length = Math.min((int) Math.round(duration * RATE), samples.length - offset);
+    for (int i = 0; i < length; i++) {
+        double t = i / (double) RATE;
+        double attack = Math.min(1.0, t / 0.004);
+        double env = attack * Math.exp(-t * decay);
+        double wave = 0.72 * Math.sin(TAU * freq * t)
+            + 0.20 * Math.sin(TAU * freq * 2.0 * t)
+            + 0.08 * Math.sin(TAU * freq * 3.0 * t);
+        samples[offset + i] += wave * env * gain;
+    }
+}
 
     private static void song(Path directory, String name, int bpm, int[] roots, int[] melody, double beatMix)
         throws IOException {
